@@ -43,8 +43,15 @@ object BytecodeEditor {
      * Replace some java class references inside a jar with new ones that behave like Androids
      *
      * @param jarFile The JarFile to replace class references in
+     * @param dexAllocations Types allocated by each original DEX method, keyed by
+     * [allocationKey]. dex2jar rewrites an erased `new-instance` to the class
+     * that owns the invoked constructor, so this is the only record of which
+     * concrete class a method really allocates.
      */
-    fun fixAndroidClasses(jarFile: Path) {
+    fun fixAndroidClasses(
+        jarFile: Path,
+        dexAllocations: Map<String, List<String>> = emptyMap(),
+    ) {
         val entries = readJarEntries(jarFile)
         val classes =
             entries
@@ -53,8 +60,9 @@ object BytecodeEditor {
                 .mapNotNull { getClassBytes(it.name, it.bytes) }
                 .toList()
         val hierarchy = ClassHierarchy(classes.map(Pair<String, ByteArray>::second))
+        val restoredClasses = hierarchy.restoreDexAllocations(classes, dexAllocations)
         val repairedClasses =
-            classes.map { (name, bytes) ->
+            restoredClasses.map { (name, bytes) ->
                 name to hierarchy.repairDexAllocations(bytes)
             }
         hierarchy.findSyntheticConstructors(repairedClasses.map(Pair<String, ByteArray>::second))
@@ -80,6 +88,13 @@ object BytecodeEditor {
             Files.deleteIfExists(replacement)
         }
     }
+
+    /** Key of one method's allocation list, shared by the DEX reader and this editor. */
+    fun allocationKey(
+        className: String,
+        methodName: String,
+        descriptor: String,
+    ): String = "$className.$methodName$descriptor"
 
     private data class JarEntryData(
         val name: String,
@@ -681,6 +696,77 @@ object BytecodeEditor {
             return ClassWriter(0).also(node::accept).toByteArray()
         }
 
+        /**
+         * Restores the concrete types that dex2jar replaced with the invoked
+         * constructor's declaring class.
+         *
+         * R8 erases trivial constructors, so a DEX method can allocate `Child`
+         * while invoking `Parent.<init>` directly. dex2jar keeps only the
+         * constructor owner, which makes every such allocation look like
+         * `new Parent`. When several concrete classes sit below that owner the
+         * later repair cannot tell them apart and picks one, which silently swaps
+         * the identities of unrelated objects: two filter groups of the same shape
+         * end up exchanging their classes, and the extension then casts one group's
+         * children to the other group's child type.
+         *
+         * The DEX records the real type of every allocation, in the order the
+         * method calls the constructors. The translated bytecode keeps the same
+         * order for its `new`/`<init>` pairs, so that is what pairs the two up.
+         * A method is only touched when every position agrees: the same number of
+         * allocations, and each one either the same type or an ancestor that owns
+         * the invoked constructor. Anything else is left to [repairDexAllocations].
+         */
+        fun restoreDexAllocations(
+            classBytes: List<Pair<String, ByteArray>>,
+            dexAllocations: Map<String, List<String>>,
+        ): List<Pair<String, ByteArray>> {
+            if (dexAllocations.isEmpty()) return classBytes
+            return classBytes.map { (name, bytes) ->
+                val node = ClassNode(Opcodes.ASM9)
+                ClassReader(bytes).accept(node, 0)
+                var changed = false
+                node.methods.forEach { method ->
+                    val recorded =
+                        dexAllocations[allocationKey(node.name, method.name, method.desc)]
+                            ?: return@forEach
+                    val allocations =
+                        method.instructions
+                            .toArray()
+                            .filterIsInstance<TypeInsnNode>()
+                            .filter { it.opcode == Opcodes.NEW }
+                    val allocationByConstruction =
+                        allocations
+                            .mapNotNull { allocation ->
+                                allocation.construction()?.let { it to allocation }
+                            }.toMap()
+                    val constructions =
+                        method.instructions
+                            .toArray()
+                            .mapNotNull { allocationByConstruction[it as? MethodInsnNode] }
+                    if (constructions.size != recorded.size) return@forEach
+                    val restorable =
+                        constructions.zip(recorded).all { (allocation, type) ->
+                            allocation.desc == type ||
+                                (
+                                    allocation.desc != type &&
+                                        classInfo(type) != null &&
+                                        isAssignableFrom(allocation.desc, type) &&
+                                        allocation.construction() != null
+                                )
+                        }
+                    if (!restorable) return@forEach
+                    constructions.zip(recorded).forEach { (allocation, type) ->
+                        if (allocation.desc != type) {
+                            allocation.desc = type
+                            changed = true
+                        }
+                    }
+                }
+                if (!changed) return@map name to bytes
+                name to ClassWriter(0).also(node::accept).toByteArray()
+            }
+        }
+
         private fun repairAbstractArrayAllocations(
             instructions: Array<org.objectweb.asm.tree.AbstractInsnNode>,
             frames: Array<org.objectweb.asm.tree.analysis.Frame<SourceValue>?>,
@@ -1060,7 +1146,10 @@ object BytecodeEditor {
                 ): SourceValue = value
             }
 
-        private fun TypeInsnNode.constructorDescriptor(): String? {
+        private fun TypeInsnNode.constructorDescriptor(): String? = construction()?.desc
+
+        /** The constructor call dex2jar left in place of the erased constructor. */
+        private fun TypeInsnNode.construction(): MethodInsnNode? {
             var instruction = next
             while (instruction != null) {
                 if (
@@ -1069,7 +1158,7 @@ object BytecodeEditor {
                     instruction.name == "<init>" &&
                     instruction.owner == desc
                 ) {
-                    return instruction.desc
+                    return instruction
                 }
                 instruction = instruction.next
             }
