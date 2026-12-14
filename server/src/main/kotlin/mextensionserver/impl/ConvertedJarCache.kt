@@ -17,16 +17,21 @@ import java.util.concurrent.TimeUnit
  * 30 seconds for 59 APKs. The result depends only on the APK and on this
  * server's code and Java runtime, so it is kept under a key made of all
  * three.
+ *
+ * The code part of the key is [ConversionFingerprint], not a release number: a
+ * release number is a constant somebody has to remember to bump, and it was not
+ * bumped in the published builds, so conversions made by a broken converter
+ * stayed alive across upgrades.
  */
 internal class ConvertedJarCache(
     root: File,
-    revision: String,
+    fingerprint: String,
     javaVersion: String = System.getProperty("java.specification.version") ?: "unknown",
     private val maxAgeMillis: Long = TimeUnit.DAYS.toMillis(30),
 ) {
     private val logger = KotlinLogging.logger {}
     private val parent = File(root, "extension-jars")
-    private val directory = File(parent, "$revision-java$javaVersion".replace(Regex("[^A-Za-z0-9._-]"), "_"))
+    private val directory = File(parent, "$fingerprint-java$javaVersion".replace(Regex("[^A-Za-z0-9._-]"), "_"))
 
     init {
         try {

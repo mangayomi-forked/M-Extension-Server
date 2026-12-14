@@ -37,7 +37,7 @@ object MExtensionServerLoader {
         val root = System.getProperty(mextensionserver.DataDirectory.ROOT_DIR_PROPERTY)
         ConvertedJarCache(
             if (root != null) File(root) else tempDir,
-            mextensionserver.BuildConfig.REVISION,
+            ConversionFingerprint.value,
         )
     }
 
