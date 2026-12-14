@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - main
+    paths:
+      - "server/build.gradle.kts"
   workflow_dispatch:
 
 concurrency:
@@ -14,8 +18,34 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    name: Read the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      publish: ${{ steps.read.outputs.publish }}
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@v5
+
+      - name: Read the version and whether it is released yet
+        id: read
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(sed -n 's/^val m_extension_serverVersion = "\(.*\)"$/\1/p' server/build.gradle.kts | head -1)
+          test -n "$VERSION" || { echo "no version in server/build.gradle.kts" >&2; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   check_wrapper:
     name: Validate Gradle Wrapper
+    needs: version
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Clone repo
@@ -249,7 +279,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [build-macos, build-windows, build-linux, bundle]
+    needs: [version, build-macos, build-windows, build-linux, bundle]
     runs-on: ubuntu-latest
     steps:
       - name: Download macOS artifacts
@@ -316,6 +346,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ needs.version.outputs.version }}
           files: release/final/*
           draft: false
           prerelease: false
