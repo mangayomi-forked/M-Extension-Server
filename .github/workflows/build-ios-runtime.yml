@@ -108,19 +108,53 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Require a new immutable runtime tag
+      - name: Check whether the runtime tag is still free
+        id: runtime_tag
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$RUNTIME_RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Release $RUNTIME_RELEASE_TAG already exists." >&2
-            echo "Bump RUNTIME_RELEASE_TAG before publishing a new runtime." >&2
-            exit 1
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/releases/tags/$RUNTIME_RELEASE_TAG"
+          if body="$(gh api "$endpoint" 2>&1)"; then
+            exists=true
+            if [ "$(jq -r '.draft' <<<"$body")" != false ]; then
+              echo "Release $RUNTIME_RELEASE_TAG exists only as a draft, so an earlier publish never finished." >&2
+              echo "Delete that draft or bump RUNTIME_RELEASE_TAG." >&2
+              exit 1
+            fi
+            for asset in MExtensionServer-ios.jar SHA256SUMS SOURCE_MANIFEST.txt; do
+              if [ "$(jq -r --arg name "$asset" '[.assets[].name] | index($name)' <<<"$body")" = null ]; then
+                echo "Published runtime $RUNTIME_RELEASE_TAG has no $asset." >&2
+                exit 1
+              fi
+            done
+            echo "Runtime $RUNTIME_RELEASE_TAG is already published and complete."
+            echo "This build is verified only, and the published runtime is left untouched."
+            {
+              echo "### $RUNTIME_RELEASE_TAG is already published"
+              echo
+              echo "The runtime built from $GITHUB_SHA was verified but not uploaded,"
+              echo "so the published runtime stays immutable."
+              echo "Bump RUNTIME_RELEASE_TAG to ship a new runtime."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            case "$body" in
+              *"HTTP 404"*)
+                exists=false
+                echo "Runtime $RUNTIME_RELEASE_TAG is not published yet, so this build will publish it."
+                ;;
+              *)
+                echo "Cannot read release $RUNTIME_RELEASE_TAG:" >&2
+                printf '%s\n' "$body" >&2
+                exit 1
+                ;;
+            esac
           fi
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
 
       - name: Publish pinned iOS runtime
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.runtime_tag.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RUNTIME_RELEASE_TAG }}
