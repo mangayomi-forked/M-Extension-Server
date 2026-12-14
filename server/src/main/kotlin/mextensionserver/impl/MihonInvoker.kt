@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.Hoster.Companion.toHosterList
@@ -25,6 +26,7 @@ import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -376,15 +378,7 @@ object MihonInvoker {
         page: Int,
     ): MangaResponse =
         runBlocking {
-            val mangasPage = source.getPopularManga(page)
-            MangaResponse(
-                mangas =
-                    mangasPage.mangas.map { manga ->
-                        MihonMetadataCache.remember(source, manga)
-                        bridgeManga(source, manga)
-                    },
-                hasNextPage = mangasPage.hasNextPage,
-            )
+            catalogueResponse(source, source.getPopularManga(page))
         }
 
     private fun invokeGetLatestManga(
@@ -398,14 +392,7 @@ object MihonInvoker {
                 } else {
                     source.getPopularManga(page)
                 }
-            MangaResponse(
-                mangas =
-                    mangasPage.mangas.map { manga ->
-                        MihonMetadataCache.remember(source, manga)
-                        bridgeManga(source, manga)
-                    },
-                hasNextPage = mangasPage.hasNextPage,
-            )
+            catalogueResponse(source, mangasPage)
         }
 
     private fun invokeGetSearchManga(
@@ -416,16 +403,33 @@ object MihonInvoker {
     ): MangaResponse =
         runBlocking {
             val convertedFilters = filterList?.let { convertFilterList(source.getFilterList(), it) } ?: source.getFilterList()
-            val mangasPage = source.getSearchManga(page, search, convertedFilters)
-            MangaResponse(
-                mangas =
-                    mangasPage.mangas.map { manga ->
+            catalogueResponse(source, source.getSearchManga(page, search, convertedFilters))
+        }
+
+    /**
+     * Turns one catalogue page into the bridge response.
+     *
+     * Mihon keys everything it keeps by the source URL: its catalogue screens
+     * read the rows its database accumulated from the response, so two entries
+     * with the same URL are one manga there however often the extension lists
+     * it. Sources rely on that, for example a series found once per matching
+     * chapter. The bridge has no such store, so it applies the same key here
+     * instead of handing the app the same series over and over.
+     */
+    private fun catalogueResponse(
+        source: Source,
+        mangasPage: MangasPage,
+    ): MangaResponse =
+        MangaResponse(
+            mangas =
+                mangasPage.mangas
+                    .distinctBy(SManga::url)
+                    .map { manga ->
                         MihonMetadataCache.remember(source, manga)
                         bridgeManga(source, manga)
                     },
-                hasNextPage = mangasPage.hasNextPage,
-            )
-        }
+            hasNextPage = mangasPage.hasNextPage,
+        )
 
     private fun invokeGetDetailsManga(
         source: Source,
@@ -722,11 +726,7 @@ object MihonInvoker {
         page: Int,
     ): AnimeResponse =
         runBlocking {
-            val animesPage = source.getPopularAnime(page)
-            AnimeResponse(
-                animes = animesPage.animes.map { it.toJAnime() },
-                hasNextPage = animesPage.hasNextPage,
-            )
+            catalogueResponse(source.getPopularAnime(page))
         }
 
     private fun invokeGetLatestAnime(
@@ -734,7 +734,7 @@ object MihonInvoker {
         page: Int,
     ): AnimeResponse =
         runBlocking {
-            val animesPage =
+            catalogueResponse(
                 if (source.supportsLatest) {
                     try {
                         source.getLatestUpdates(page)
@@ -743,10 +743,7 @@ object MihonInvoker {
                     }
                 } else {
                     source.getPopularAnime(page)
-                }
-            AnimeResponse(
-                animes = animesPage.animes.map { it.toJAnime() },
-                hasNextPage = animesPage.hasNextPage,
+                },
             )
         }
 
@@ -758,12 +755,15 @@ object MihonInvoker {
     ): AnimeResponse =
         runBlocking {
             val convertedFilters = filterList?.let { convertAnimeFilterList(source.getFilterList(), it) } ?: source.getFilterList()
-            val animesPage = source.getSearchAnime(page, search, convertedFilters)
-            AnimeResponse(
-                animes = animesPage.animes.map { it.toJAnime() },
-                hasNextPage = animesPage.hasNextPage,
-            )
+            catalogueResponse(source.getSearchAnime(page, search, convertedFilters))
         }
+
+    /** Animes page to response, with the URL keying Mihon applies to them. */
+    private fun catalogueResponse(animesPage: AnimesPage): AnimeResponse =
+        AnimeResponse(
+            animes = animesPage.animes.distinctBy(SAnime::url).map { it.toJAnime() },
+            hasNextPage = animesPage.hasNextPage,
+        )
 
     private fun invokeGetDetailsAnime(
         source: AnimeCatalogueSource,

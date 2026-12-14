@@ -268,6 +268,65 @@ class MihonInvokerTest {
         method.invoke(MihonInvoker, originalFilters, requestedFilters)
     }
 
+    @Test
+    fun `search results repeat one source URL only once`() {
+        val method =
+            MihonInvoker::class.java.getDeclaredMethod(
+                "invokeGetSearchManga",
+                Source::class.java,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                List::class.java,
+            )
+        method.isAccessible = true
+
+        val result = method.invoke(MihonInvoker, RepeatedSearchSource(), 1, "Sasayaku", emptyList<JFilterList>()) as MangaResponse
+
+        val mangas = requireNotNull(result.mangas)
+        // Mihon stores what the catalogue returns under its URL, so a source may
+        // list one series once per matching chapter without the app showing it
+        // repeatedly. The bridge has to apply that same keying.
+        assertEquals(listOf("/series/whispering_you_a_love_song", "/chapters/vol_3_extras"), mangas.map { it.url })
+        assertEquals("Whispering You a Love Song", mangas.first().title)
+        assertEquals(false, result.hasNextPage)
+    }
+
+    private class RepeatedSearchSource : CatalogueSource {
+        override val id = 2L
+        override val name = "Repeated"
+        override val lang = "en"
+        override val supportsLatest = false
+
+        override suspend fun getPopularManga(page: Int): MangasPage = MangasPage(emptyList(), hasNextPage = false)
+
+        override suspend fun getLatestUpdates(page: Int): MangasPage = MangasPage(emptyList(), hasNextPage = false)
+
+        override fun getFilterList() = FilterList()
+
+        override suspend fun getSearchManga(
+            page: Int,
+            query: String,
+            filters: FilterList,
+        ): MangasPage =
+            MangasPage(
+                listOf(
+                    manga("/series/whispering_you_a_love_song", "Whispering You a Love Song"),
+                    manga("/series/whispering_you_a_love_song", "Whispering You A Love Song"),
+                    manga("/series/whispering_you_a_love_song", "Whispering You A Love Song"),
+                    manga("/chapters/vol_3_extras", "Whispering You a Love Song: Vol. 3 Extras"),
+                ),
+                hasNextPage = false,
+            )
+
+        private fun manga(
+            url: String,
+            title: String,
+        ) = SManga.create().apply {
+            this.url = url
+            this.title = title
+        }
+    }
+
     private class TestCheckBox : AnimeFilter.CheckBox("Child")
 
     private class TestGroup(
