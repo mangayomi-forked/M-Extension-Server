@@ -2,6 +2,7 @@ package mextensionserver.controller
 
 import fi.iki.elonen.NanoHTTPD
 import io.github.oshai.kotlinlogging.KotlinLogging
+import mextensionserver.BuildConfig
 import mextensionserver.impl.MExtensionServerLoader
 import mextensionserver.impl.MihonImageProxy
 import mextensionserver.impl.MihonVideoProxy
@@ -59,7 +60,7 @@ class MExtensionServerController(
                     newFixedLengthResponse(
                         Response.Status.OK,
                         "application/json",
-                        """{"mangatanMihonBridge":1,"mangayomiMihonBridge":1,"animeSeasons":true,"animeHosters":true,"sourceFactory":true,"preferenceCallbacks":true,"imageProxy":true,"videoProxy":true,"youtubeResolver":true,"sourceUrls":true,"extensionHandles":true,"extensionInfo":true,"extensionToasts":true,"webviewBridge":true,"remoteWebView":1}""",
+                        """{"version":"${BuildConfig.VERSION.removePrefix("v")}","mangatanMihonBridge":1,"mangayomiMihonBridge":1,"animeSeasons":true,"animeHosters":true,"sourceFactory":true,"preferenceCallbacks":true,"imageProxy":true,"videoProxy":true,"youtubeResolver":true,"sourceUrls":true,"extensionHandles":true,"extensionInfo":true,"extensionToasts":true,"webviewBridge":true,"remoteWebView":1}""",
                     )
                 "/stop" -> {
                     newFixedLengthResponse("Server stopping").also {
