@@ -196,8 +196,6 @@ jobs:
             name: linux-x64
           - os: windows-latest
             name: windows-x64
-          - os: macos-latest
-            name: macOS-arm64
 
     steps:
       - name: Checkout
@@ -249,10 +247,33 @@ jobs:
           path: server/build
 
       - name: Download JRE for platform
+        if: matrix.name != 'macOS-arm64'
         uses: actions/download-artifact@v6
         with:
           name: ${{ matrix.jre }}-jre
           path: jre
+
+      # The macOS JRE is only rebuilt when the runtime recipe changes. Reuse
+      # the copies already shipped in the latest release so a release does
+      # not wait for a macOS runner.
+      - name: Reuse macOS JRE from previous release
+        if: matrix.name == 'macOS-arm64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          url=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" \
+            --jq '.assets[] | select(.name == "macOS-arm64-bundle.zip") | .browser_download_url' | head -n1)
+          if [ -z "$url" ]; then
+            echo "error: latest release has no macOS-arm64-bundle.zip to reuse" >&2
+            exit 1
+          fi
+          curl -fsSL "$url" -o previous-macos-bundle.zip
+          unzip -q previous-macos-bundle.zip 'jre/*'
+          test -x jre/jre/bin/java || {
+            echo "error: previous macOS bundle did not contain a usable JRE" >&2
+            exit 1
+          }
 
       - name: Prepare bundle
         shell: bash
