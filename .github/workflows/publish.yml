@@ -196,7 +196,7 @@ jobs:
             name: linux-x64
           - os: windows-latest
             name: windows-x64
-          - os: macos-26
+          - os: macos-latest
             name: macOS-arm64
 
     steps:
