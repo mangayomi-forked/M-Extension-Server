@@ -269,19 +269,26 @@ jobs:
             exit 1
           fi
           curl -fsSL "$url" -o previous-macos-bundle.zip
-          unzip -q previous-macos-bundle.zip 'jre/*'
-          test -x jre/jre/bin/java || {
-            echo "error: previous macOS bundle did not contain a usable JRE" >&2
+          test -s previous-macos-bundle.zip || {
+            echo "error: previous macOS bundle could not be downloaded" >&2
             exit 1
           }
 
       - name: Prepare bundle
         shell: bash
         run: |
-          mkdir -p upload/jre
-          cp server/build/*.jar upload/
-          if [ -d "jre" ]; then
-            mv jre upload/jre/
+          set -euo pipefail
+          mkdir -p upload
+          if [ "${{ matrix.name }}" = "macOS-arm64" ]; then
+            unzip -q previous-macos-bundle.zip -d upload
+            find upload -maxdepth 1 -name 'MExtensionServer-*.jar' -delete
+            cp server/build/*.jar upload/
+          else
+            mkdir -p upload/jre
+            cp server/build/*.jar upload/
+            if [ -d "jre" ]; then
+              mv jre upload/jre/
+            fi
           fi
           ARCHIVE_NAME="${{ matrix.name }}-bundle.zip"
           cd upload
