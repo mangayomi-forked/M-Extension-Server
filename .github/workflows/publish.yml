@@ -196,10 +196,8 @@ jobs:
             name: linux-x64
           - os: windows-latest
             name: windows-x64
-          - os: macos-15
+          - os: macos-26
             name: macOS-arm64
-          - os: macos-15-intel
-            name: macOS-x64
 
     steps:
       - name: Checkout
@@ -235,8 +233,6 @@ jobs:
         include:
           - name: linux-x64
             jre: linux-x64
-          - name: macOS-x64
-            jre: macOS-x64
           - name: macOS-arm64
             jre: macOS-arm64
           - name: windows-x64
