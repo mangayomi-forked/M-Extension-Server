@@ -110,8 +110,12 @@ class CloudflareInterceptorTest {
                 OkHttpClient
                     .Builder()
                     .cookieJar(jar)
-                    .addInterceptor(UserAgentInterceptor { url -> solved[url.host] ?: "client-ua" })
                     .addInterceptor(
+                        UserAgentInterceptor(
+                            solvedUserAgentProvider = { url -> solved[url.host] },
+                            defaultUserAgentProvider = { "client-ua" },
+                        ),
+                    ).addInterceptor(
                         CloudflareInterceptor(
                             { "http://localhost:${solver.listeningPort}/v1" },
                             { host, ua -> solved[host] = ua },

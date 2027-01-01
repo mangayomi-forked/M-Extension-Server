@@ -4,33 +4,35 @@ import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Response
 
+/**
+ * Supplies the User-Agent for requests that carry none, and forces the solver's
+ * user-agent on hosts it cleared.
+ *
+ * A User-Agent set by the extension is kept: sources like MangaDex set the one
+ * their API accepts, and replacing it with the client's browser-like one gets
+ * their endpoints challenged. A solved host still overrides it, because its
+ * clearance cookie is only accepted with the user-agent that solved it.
+ */
 class UserAgentInterceptor(
-    private val userAgentProvider: (HttpUrl) -> String,
+    private val solvedUserAgentProvider: (HttpUrl) -> String?,
+    private val defaultUserAgentProvider: () -> String,
 ) : Interceptor {
-    constructor(userAgentProvider: () -> String) : this({ _ -> userAgentProvider() })
-
     override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-        val customUa = userAgentProvider(originalRequest.url).trim()
+        val request = chain.request()
+        val current = request.header("User-Agent")
+        val userAgent =
+            solvedUserAgentProvider(request.url)?.trim()
+                ?: current?.takeIf { it.isNotBlank() }
+                ?: defaultUserAgentProvider().trim()
 
-        if (customUa.isNotEmpty()) {
-            val newRequest =
-                originalRequest
-                    .newBuilder()
-                    .header("User-Agent", customUa)
-                    .build()
-            return chain.proceed(newRequest)
+        if (userAgent.isEmpty() || userAgent == current) {
+            return chain.proceed(request)
         }
-
-        if (originalRequest.header("User-Agent").isNullOrEmpty()) {
-            val newRequest =
-                originalRequest
-                    .newBuilder()
-                    .header("User-Agent", customUa)
-                    .build()
-            return chain.proceed(newRequest)
-        }
-
-        return chain.proceed(originalRequest)
+        val newRequest =
+            request
+                .newBuilder()
+                .header("User-Agent", userAgent)
+                .build()
+        return chain.proceed(newRequest)
     }
 }

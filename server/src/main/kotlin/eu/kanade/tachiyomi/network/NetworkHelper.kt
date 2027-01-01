@@ -15,7 +15,6 @@ import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import eu.kanade.tachiyomi.network.interceptor.WebViewCloudflareSolver
 import okhttp3.Cache
-import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -32,8 +31,12 @@ class NetworkHelper(
                 .Builder()
                 .cookieJar(cookieJar)
                 .addInterceptor(UncaughtExceptionInterceptor())
-                .addInterceptor(UserAgentInterceptor(::userAgentFor))
                 .addInterceptor(
+                    UserAgentInterceptor(
+                        solvedUserAgentProvider = { url -> solvedUserAgents[url.host] },
+                        defaultUserAgentProvider = { defaultUserAgent },
+                    ),
+                ).addInterceptor(
                     CloudflareInterceptor(
                         ::cloudflareProxyUrlProvider,
                         ::setSolvedUA,
@@ -81,8 +84,6 @@ class NetworkHelper(
     ) {
         solvedUserAgents[host] = ua
     }
-
-    fun userAgentFor(url: HttpUrl) = solvedUserAgents[url.host] ?: defaultUserAgent
 
     fun hasSolvedClearance(host: String): Boolean = solvedUserAgents.containsKey(host)
 
